@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Real-Time AI Agents Webinar Demo | LangGraph + SSE + MCP</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="glow-bg"></div>
+  
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="logo-icon">⚡</div>
+        <h1>Agentic SSE Streaming</h1>
+      </div>
+      <div class="connection-status" id="connection-status">
+        <span class="status-dot disconnected"></span>
+        <span class="status-text">SSE: Disconnected</span>
+      </div>
+    </header>
+
+    <!-- Main Grid -->
+    <main class="dashboard-grid">
+      <!-- Input Panel -->
+      <section class="panel input-panel">
+        <h2>Submit Request</h2>
+        <p class="panel-subtitle">Interact with the LangGraph agent in real time. The agent will fetch open bugs from Jira using MCP.</p>
+        
+        <form id="chat-form">
+          <div class="form-group">
+            <label for="prompt">Prompt:</label>
+            <textarea 
+              id="prompt" 
+              name="prompt" 
+              placeholder="e.g. Find open frontend bugs in Jira and summarize them..." 
+              required
+            >Find open frontend bugs in Jira and summarize them</textarea>
+          </div>
+          
+          <button type="submit" id="submit-btn" class="btn primary-btn">
+            <span>Run Agent Run</span>
+            <div class="btn-glow"></div>
+          </button>
+        </form>
+
+        <!-- Client Info -->
+        <div class="client-info-box">
+          <span class="label">Session ID:</span>
+          <span id="client-id" class="value">Establishing connection...</span>
+        </div>
+      </section>
+
+      <!-- Event Trace / Timeline -->
+      <section class="panel timeline-panel">
+        <h2>Agent Event Timeline</h2>
+        <p class="panel-subtitle">Server-Sent Events (SSE) from LangGraph streaming live.</p>
+        
+        <div class="timeline" id="events-timeline">
+          <div class="timeline-empty">
+            <span class="empty-icon">⏳</span>
+            <p>Awaiting prompt execution to stream trace...</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Streaming Content Summary -->
+      <section class="panel output-panel">
+        <h2>Streaming Agent Output</h2>
+        <p class="panel-subtitle">Markdown-rendered agent output streaming token-by-token.</p>
+        
+        <div class="output-container">
+          <div class="output-content" id="output-area">
+            <div class="output-empty">
+              <span class="empty-icon">✍️</span>
+              <p>Response will stream here once the agent finishes reading from Jira...</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+      <p>OTUS Webinar Demo &copy; 2026. Built with ExpressJS, LangGraph JS, MCP, and Server-Sent Events.</p>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
