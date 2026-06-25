@@ -1,184 +1,184 @@
-# Real-Time AI Agent Webinar Demo: LangGraph JS + MCP + SSE
+# Демонстрация вебинара по AI-агентам в реальном времени: LangGraph JS + MCP + SSE
 
-This project is a complete, production-ready demonstration for a webinar explaining **real-time communication in AI agents**. It shows how to connect an AI agent to external systems (Jira) using the **Model Context Protocol (MCP)** and stream the agent's step-by-step execution timeline and live text generation to a browser using **Server-Sent Events (SSE)**.
+Этот проект — полноценная демонстрация, готовая к продакшену, для вебинара, посвящённого **коммуникации в реальном времени в AI-агентах**. Она показывает, как подключить AI-агента к внешним системам (Jira) с помощью **Протокола Контекста Модели (MCP)** и транслировать в браузер пошаговую хронологию выполнения агента и генерацию текста в реальном времени с помощью **Событий, отправляемых сервером (SSE)**.
 
 ---
 
-## 1. Project Architecture
+## 1. Архитектура проекта
 
-The application uses an asynchronous client-server architecture to decouple execution triggers from real-time events.
+Приложение использует асинхронную архитектуру клиент-сервер для разделения инициации выполнения и событий в реальном времени.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Browser (Frontend)
+    actor User as Браузер (Frontend)
     participant Server as Express JS (Backend)
     participant Agent as LangGraph JS
     participant MCP as Jira MCP Server (Stdio)
     participant LLM as OpenRouter (API)
 
-    User->>Server: GET /api/events (Establish SSE Connection)
+    User->>Server: GET /api/events (Установка SSE-соединения)
     Server-->>User: event: setup (data: clientId)
-    Note over User,Server: SSE Channel open & listening
+    Note over User,Server: SSE-канал открыт и ожидает
     
     User->>Server: POST /api/chat {clientId, prompt}
     Server-->>User: 202 Accepted {status: "processing"}
     
-    Note over Server,Agent: Server triggers Agent execution asynchronously
+    Note over Server,Agent: Сервер инициирует выполнение агента асинхронно
     
     Server->>User: event: agent_started
     
     rect rgb(30, 41, 59)
-        Note over Agent,MCP: Tool Loop
-        Agent->>MCP: List & Invoke Jira tools
+        Note over Agent,MCP: Цикл инструментов
+        Agent->>MCP: Список и вызов инструментов Jira
         Server->>User: event: tool_started (JQL Search)
-        MCP-->>Agent: Returns Bug listings
+        MCP-->>Agent: Возвращает список ошибок
         Server->>User: event: tool_finished
     end
     
-    Agent->>LLM: Generate summary (stream: true)
+    Agent->>LLM: Генерация резюме (stream: true)
     
     rect rgb(15, 23, 42)
-        Note over LLM,User: Live Token Stream
-        LLM-->>Server: Token chunk
+        Note over LLM,User: Поток токенов в реальном времени
+        LLM-->>Server: Часть токена
         Server-->>User: event: llm_token {token}
     end
     
     Server-->>User: event: agent_finished
 ```
 
-### Key Architectural Concepts:
-1. **SSE Decoupling**: Browser opens a persistent SSE connection via `GET /api/events`. The server yields a unique `clientId`. The prompt is submitted via `POST /api/chat` carrying the `clientId`. The Express server immediately returns `202 Accepted` and executes the LangGraph agent in the background, writing all execution events to the active SSE client response buffer.
-2. **Dynamic Tool Mapping**: The agent connects to the Jira MCP server via Standard Input/Output (Stdio) transport, reads the advertised tools, translates their JSON-Schema schemas into Zod validation schemas, and registers them dynamically in LangGraph.
-3. **LangGraph Event Streams**: We query LangGraph using the `streamEvents(..., { version: 'v2' })` API, matching events like `on_chain_start`, `on_tool_start`, `on_tool_end`, `on_chat_model_stream`, and `on_chain_end` directly to custom SSE events.
+### Ключевые архитектурные концепции:
+1. **Разделение SSE**: Браузер устанавливает постоянное SSE-соединение через `GET /api/events`. Сервер выдаёт уникальный `clientId`. Запрос отправляется через `POST /api/chat` с указанием `clientId`. Express-сервер немедленно возвращает `202 Accepted` и выполняет LangGraph-агент в фоновом режиме, записывая все события выполнения в активный SSE-ответ клиенту.
+2. **Динамическое сопоставление инструментов**: Агент подключается к Jira MCP-серверу через транспорт Standard Input/Output (Stdio), считывает объявленные инструменты, переводит их схемы JSON-Schema в схемы валидации Zod и регистрирует их динамически в LangGraph.
+3. **Потоки событий LangGraph**: Мы используем API `streamEvents(..., { version: 'v2' })` для запроса LangGraph, сопоставляя события `on_chain_start`, `on_tool_start`, `on_tool_end`, `on_chat_model_stream` и `on_chain_end` напрямую с пользовательскими SSE-событиями.
 
 ---
 
-## 2. Folder Structure
+## 2. Структура папок
 
 ```
 .
-├── package.json               # Dependencies and runner scripts
-├── tsconfig.json              # TypeScript compilation setup
-├── .env                       # Active environment variables
-├── .env.example               # Config template
-├── README.md                  # Detailed documentation (this file)
+├── package.json               # Зависимости и скрипты запуска
+├── tsconfig.json              # Настройки компиляции TypeScript
+├── .env                       # Активные переменные окружения
+├── .env.example               # Шаблон конфигурации
+├── README.md                  # Подробная документация (этот файл)
 └── src/
-    ├── index.ts               # Express.js REST and SSE server
-    ├── agent.ts               # LangGraph agent definitions & dynamic tools
-    ├── mcp-client.ts          # Generic Model Context Protocol stdio client
-    ├── mock-jira-mcp-server.ts# Mock Jira MCP server for out-of-the-box demo
-    └── public/                # Static frontend assets
-        ├── index.html         # Glassmorphism dashboard layout
-        ├── style.css          # Premium neon dark-mode CSS
-        └── app.js             # EventSource client and UI updates
+    ├── index.ts               # REST-сервер и сервер SSE на Express.js
+    ├── agent.ts               # Определения агента LangGraph и динамические инструменты
+    ├── mcp-client.ts          # Общий клиент MCP (Protocol Context Model) через stdio
+    ├── mock-jira-mcp-server.ts# Фиктивный Jira MCP-сервер для готовой демонстрации
+    └── public/                # Статические файлы фронтенда
+        ├── index.html         # Макет дашборда в стиле стекловидности
+        ├── style.css          # Превосходный CSS в тёмной теме с неоном
+        └── app.js             # Клиент EventSource и обновления UI
 ```
 
 ---
 
-## 3. Configuration & Environment Variables
+## 3. Конфигурация и переменные окружения
 
-Create a `.env` file in the root directory (automatically created for you on initial run):
+Создайте файл `.env` в корневой директории (автоматически создаётся при первом запуске):
 
 ```ini
-# Express Server Configuration
+# Конфигурация Express-сервера
 PORT=3000
 
-# OpenRouter Configuration (OpenAI-Compatible LLM API provider)
-OPENROUTER_API_KEY=your_openrouter_api_key_here
+# Конфигурация OpenRouter (провайдер LLM API, совместимый с OpenAI)
+OPENROUTER_API_KEY=ваш_ключ_api_openrouter_здесь
 OPENROUTER_MODEL=google/gemini-2.5-flash
 
-# Model Context Protocol (MCP) Mode Config
-# If set to true, the client will spawn the local Mock Jira MCP Server.
-# If set to false, it will spawn the official Atlassian Jira MCP Server.
+# Конфигурация режима Model Context Protocol (MCP)
+# Если установлено true, клиент запустит локальный фиктивный Jira MCP-сервер.
+# Если false — запустит официальный Atlassian Jira MCP-сервер.
 USE_MOCK_JIRA=true
 
-# Atlassian Jira Server configuration (required only if USE_MOCK_JIRA=false)
-JIRA_URL=https://your-domain.atlassian.net
-JIRA_EMAIL=your-jira-email@example.com
-JIRA_API_TOKEN=your-jira-api-token-here
+# Конфигурация сервера Atlassian Jira (требуется только если USE_MOCK_JIRA=false)
+JIRA_URL=https://ваш-домен.atlassian.net
+JIRA_EMAIL=ваш-email-jira@example.com
+JIRA_API_TOKEN=ваш_токен_api_atlassian_здесь
 ```
 
 ---
 
-## 4. Setup & Running Instructions
+## 4. Инструкции по настройке и запуску
 
-### Prerequisites
-* [Node.js](https://nodejs.org/) (v18 or higher recommended)
-* An OpenRouter API Key (sign up free at [OpenRouter](https://openrouter.ai/))
+### Предварительные требования
+* [Node.js](https://nodejs.org/) (рекомендуется v18 или выше)
+* Ключ API OpenRouter (зарегистрируйтесь бесплатно на [OpenRouter](https://openrouter.ai/))
 
-### Step 1: Install Dependencies
-Run the package installation:
+### Шаг 1: Установка зависимостей
+Выполните установку пакетов:
 ```bash
 npm install
 ```
 
-### Step 2: Set your OpenRouter API Key
-Open the [.env](file:///.env) file and add your OpenRouter API key:
+### Шаг 2: Установка ключа API OpenRouter
+Откройте файл [.env](file:///.env) и добавьте ваш ключ API OpenRouter:
 ```ini
-OPENROUTER_API_KEY=your_actual_key_here
+OPENROUTER_API_KEY=ваш_фактический_ключ_здесь
 ```
 
-### Step 3: Launch the application
-Start the development server (runs with automatic reload using `tsx`):
+### Шаг 3: Запуск приложения
+Запустите сервер разработки (автоматически перезагружается с помощью `tsx`):
 ```bash
 npm run dev
 ```
 
-### Step 4: Run the Demo in Browser
-Open your browser and navigate to:
+### Шаг 4: Запуск демонстрации в браузере
+Откройте браузер и перейдите по адресу:
 ```
 http://localhost:3000
 ```
-Click **"Run Agent Run"** to see the full real-time stream of the agent calling the Mock Jira Server, parsing the response, and writing the summaries token-by-token.
+Нажмите **"Run Agent Run"**, чтобы увидеть полный поток выполнения агента в реальном времени: вызов фиктивного Jira-сервера, разбор ответ�� и запись резюме токен за токеном.
 
 ---
 
-## 5. Integrating a Real Jira MCP Server
+## 5. Подключение к реальному Jira MCP-серверу
 
-To connect the agent to a live Atlassian Jira workspace instead of the mock server:
+Чтобы подключить агента к реальной рабочей области Atlassian Jira вместо фиктивного сервера:
 
-1. **Get an Atlassian API Token**:
-   * Log in to your Atlassian account.
-   * Go to **Security > Create API Token**.
-   * Copy the generated token.
-2. **Update your `.env`**:
-   * Set `USE_MOCK_JIRA=false`.
-   * Fill in your Jira Cloud URL (e.g. `https://mycompany.atlassian.net`).
-   * Enter your registered Jira email address.
-   * Paste the Atlassian API Token.
-3. **Restart the server**:
+1. **Получите API-токен Atlassian**:
+   * Войдите в свою учётную запись Atlassian.
+   * Перейдите в **Security > Create API Token**.
+   * Скопируйте сгенерированный токен.
+2. **Обновите ваш `.env`**:
+   * Установите `USE_MOCK_JIRA=false`.
+   * Укажите URL вашего Jira Cloud (например, `https://mycompany.atlassian.net`).
+   * Введите зарегистрированный адрес электронной почты Jira.
+   * Вставьте API-токен Atlassian.
+3. **Перезапустите сервер**:
    ```bash
    npm run dev
    ```
-The client will automatically download `mcp-jira-cloud-server` via `npx` and start it as a background subprocess using Stdio transport, connecting the agent to your live ticket backlog. You can customize the command and arguments via `JIRA_MCP_COMMAND` and `JIRA_MCP_ARGS` in your environment.
+Клиент автоматически загрузит `mcp-jira-cloud-server` через `npx` и запустит его как фоновый подпроцесс через Stdio-транспорт, подключив агента к вашей реальной очереди задач. Вы можете настроить команду и аргументы через `JIRA_MCP_COMMAND` и `JIRA_MCP_ARGS` в вашем окружении.
 
 ---
 
-## 6. How LangGraph Events convert to Server-Sent Events
+## 6. Как события LangGraph преобразуются в Server-Sent Events
 
-The table below explains how events generated in [agent.ts](file:///src/agent.ts) are intercepted in [index.ts](file:///src/index.ts) and translated to SSE packets:
+В таблице ниже объясняется, как события, генерируемые в [agent.ts](file:///src/agent.ts), перехватываются в [index.ts](file:///src/index.ts) и преобразуются в SSE-пакеты:
 
-| LangGraph `streamEvents` Event (`v2`) | Custom SSE Event | Payload Properties | Frontend Reaction in [app.js](file:///src/public/app.js) |
+| Событие LangGraph `streamEvents` (`v2`) | Пользовательское SSE-событие | Свойства payload | Реакция фронтенда в [app.js](file:///src/public/app.js) |
 | :--- | :--- | :--- | :--- |
-| `on_chain_start` (where name matches `"LangGraph"`) | `agent_started` | `{ message: string }` | Appends "⚡ Agent started" to the event timeline, clears the response console. |
-| `on_tool_start` | `tool_started` | `{ tool: string, input: object }` | Appends "🛠️ Calling tool..." to timeline, lists tool parameters (e.g., JQL). |
-| `on_tool_end` | `tool_finished` | `{ tool: string, output: string, summary: string }` | Appends "✅ Tool returned..." to timeline, showing number of bugs retrieved. |
-| `on_chat_model_stream` | `llm_token` | `{ token: string }` | Appends token to cumulative text buffer, parses simple Markdown, and auto-scrolls. |
-| `on_chain_end` (where name matches `"LangGraph"`) | `agent_finished` | `{ summary: string }` | Adds "🏁 Agent finished" to timeline. Enables buttons for next request. |
-| (Any caught node execution error) | `error` | `{ message: string }` | Renders red warning text, lists failure details on timeline, resets UI state. |
+| `on_chain_start` (где name соответствует `"LangGraph"`) | `agent_started` | `{ message: string }` | Добавляет "⚡ Agent started" в хронологию событий, очищает консоль ответов. |
+| `on_tool_start` | `tool_started` | `{ tool: string, input: object }` | Добавляет "🛠️ Calling tool..." в хронологию, перечисляет параметры инструмента (например, JQL). |
+| `on_tool_end` | `tool_finished` | `{ tool: string, output: string, summary: string }` | Добавляет "✅ Tool returned..." в хронологию, показывает количество найденных ошибок. |
+| `on_chat_model_stream` | `llm_token` | `{ token: string }` | Добавляет токен к накопленному текстовому буферу, анализирует простой Markdown и автоматически прокручивает. |
+| `on_chain_end` (где name соответствует `"LangGraph"`) | `agent_finished` | `{ summary: string }` | Добавляет "🏁 Agent finished" в хронологию. Включает кнопки для следующего запроса. |
+| (Любая пойманная ошибка выполнения узла) | `error` | `{ message: string }` | Отображает красный предупредительный текст, перечисляет детали сбоя в хронологии, сбрасывает состояние UI. |
 
 ---
 
-## 7. Code Implementations Reference
+## 7. Справочник реализаций кода
 
-Here are the direct clickable links to review the codebase files:
-* **Package configuration**: [package.json](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/package.json)
-* **TypeScript configuration**: [tsconfig.json](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/tsconfig.json)
-* **Express Entrypoint**: [src/index.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/index.ts)
-* **LangGraph Agent Workflow**: [src/agent.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/agent.ts)
-* **MCP Client**: [src/mcp-client.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/mcp-client.ts)
-* **Mock MCP Server subprocess**: [src/mock-jira-mcp-server.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/mock-jira-mcp-server.ts)
-* **HTML Interface**: [src/public/index.html](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/public/index.html)
-* **CSS Styling**: [src/public/style.css](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/public/style.css)
-* **Client script**: [src/public/app.js](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/public/app.js)
+Прямые кликабельные ссылки для просмотра файлов кодовой базы:
+* **Конфигурация пакета**: [package.json](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/package.json)
+* **Конфигурация TypeScript**: [tsconfig.json](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/tsconfig.json)
+* **Входная точка Express**: [src/index.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/index.ts)
+* **Рабочий процесс агента LangGraph**: [src/agent.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/agent.ts)
+* **MCP-клиент**: [src/mcp-client.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/mcp-client.ts)
+* **Подпроцесс фиктивного MCP-сервера**: [src/mock-jira-mcp-server.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/mock-jira-mcp-server.ts)
+* **HTML-интерфейс**: [src/public/index.html](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/public/index.html)
+* **CSS-стили**: [src/public/style.css](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/public/style.css)
+* **Клиентский скрипт**: [src/public/app.js](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/public/app.js)
