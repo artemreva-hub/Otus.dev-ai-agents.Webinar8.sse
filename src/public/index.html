@@ -34,18 +34,41 @@
         
         <form id="chat-form">
           <div class="form-group">
+            <label for="run-mode">Mode:</label>
+            <select id="run-mode" name="run-mode">
+              <option value="a2a_sse">A2A + SSE (Jira tools)</option>
+              <option value="realtime">OpenAI Realtime (voice/text)</option>
+            </select>
+          </div>
+
+          <div class="mic-controls" id="mic-controls">
+            <div class="mic-status-row">
+              <span class="mic-label">Mic:</span>
+              <span id="mic-status" class="mic-status neutral">Not requested</span>
+            </div>
+            <div class="mic-buttons-row">
+              <button type="button" id="enable-mic-btn" class="btn secondary-btn">Enable Mic</button>
+              <button type="button" id="disable-mic-btn" class="btn secondary-btn" disabled>Disable Mic</button>
+              <button type="button" id="mute-mic-btn" class="btn secondary-btn" disabled>Mute</button>
+            </div>
+          </div>
+
+          <div class="form-group">
             <label for="prompt">Prompt:</label>
             <textarea 
               id="prompt" 
               name="prompt" 
               placeholder="e.g. Find open frontend bugs in Jira and summarize them..." 
-              required
             >Find open frontend bugs in Jira and summarize them</textarea>
           </div>
           
           <button type="submit" id="submit-btn" class="btn primary-btn">
             <span>Run Agent Run</span>
             <div class="btn-glow"></div>
+          </button>
+
+          <button type="button" id="stop-realtime-btn" class="btn secondary-btn" disabled>
+            <span>Stop Realtime Session</span>
           </button>
         </form>
 
@@ -58,7 +81,10 @@
 
       <!-- Event Trace / Timeline -->
       <section class="panel timeline-panel">
-        <h2>Agent Event Timeline</h2>
+        <div class="panel-header-with-btn">
+          <h2>Agent Event Timeline</h2>
+          <button type="button" id="clear-timeline-btn" class="btn secondary-btn btn-sm">Clear</button>
+        </div>
         <p class="panel-subtitle">Server-Sent Events (SSE) from LangGraph streaming live.</p>
         
         <div class="timeline" id="events-timeline">
@@ -71,7 +97,10 @@
 
       <!-- Streaming Content Summary -->
       <section class="panel output-panel">
-        <h2>Streaming Agent Output</h2>
+        <div class="panel-header-with-btn">
+          <h2>Streaming Agent Output</h2>
+          <button type="button" id="clear-output-btn" class="btn secondary-btn btn-sm">Clear</button>
+        </div>
         <p class="panel-subtitle">Markdown-rendered agent output streaming token-by-token.</p>
         
         <div class="output-container">

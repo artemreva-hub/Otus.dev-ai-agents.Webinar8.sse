@@ -8,7 +8,7 @@ import { execSync } from "node:child_process";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const BACKEND_PORT = process.env.BACKEND_PORT || "3001";
+const BACKEND_PORT = process.env.PORT || "3000";
 const PROXY_PORT = parseInt(process.env.PROXY_PORT || "3443", 10);
 const CERT_DIR = path.join(__dirname, "..", "certs");
 const KEY_PATH = path.join(CERT_DIR, "localhost-key.pem");

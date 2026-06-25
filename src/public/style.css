@@ -185,6 +185,23 @@ body {
   margin-bottom: 1.25rem;
 }
 
+/* Panel header with button */
+.panel-header-with-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.panel-header-with-btn h2 {
+  margin-bottom: 0;
+}
+
+.btn-sm {
+  padding: 0.45rem 0.85rem;
+  font-size: 0.8rem;
+}
+
 /* Forms & Buttons */
 #chat-form {
   display: flex;
@@ -216,6 +233,22 @@ textarea {
   resize: vertical;
   min-height: 120px;
   transition: all 0.2s ease;
+}
+
+select {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-main);
+  padding: 0.75rem;
+  font-family: inherit;
+  font-size: 0.95rem;
+}
+
+select:focus {
+  outline: none;
+  border-color: var(--secondary-color);
+  box-shadow: 0 0 0 2px var(--secondary-glow);
 }
 
 textarea:focus {
@@ -254,6 +287,15 @@ textarea:focus {
   transform: none;
 }
 
+.secondary-btn {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--border-color);
+}
+
+.secondary-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
 .client-info-box {
   margin-top: auto;
   padding: 0.75rem;
@@ -276,6 +318,58 @@ textarea:focus {
   word-break: break-all;
   max-width: 70%;
   text-align: right;
+}
+
+.mic-controls {
+  padding: 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.mic-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.85rem;
+}
+
+.mic-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.mic-status {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.8rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+}
+
+.mic-status.allowed {
+  color: var(--status-green);
+}
+
+.mic-status.blocked {
+  color: var(--status-red);
+}
+
+.mic-status.muted {
+  color: var(--status-amber);
+}
+
+.mic-status.neutral {
+  color: var(--text-muted);
+}
+
+.mic-buttons-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 0.6rem;
 }
 
 /* Event Timeline Styling */
@@ -334,6 +428,21 @@ textarea:focus {
 .timeline-item.tool_finished {
   border-left-color: var(--status-green);
   background: rgba(16, 185, 129, 0.05);
+}
+
+.timeline-item.a2a_handoff {
+  border-left-color: var(--accent-color);
+  background: rgba(236, 72, 153, 0.06);
+}
+
+.timeline-item.realtime {
+  border-left-color: var(--secondary-color);
+  background: rgba(6, 182, 212, 0.08);
+}
+
+.timeline-item.agent_finished {
+  border-left-color: var(--status-green);
+  background: rgba(16, 185, 129, 0.08);
 }
 
 .timeline-item.error {

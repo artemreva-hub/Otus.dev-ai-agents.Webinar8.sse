@@ -6,7 +6,13 @@ import crypto from "crypto";
 import dotenv from "dotenv";
 import { HumanMessage } from "@langchain/core/messages";
 import { JiraMcpClient } from "./mcp-client.js";
-import { createAgent } from "./agent.js";
+import {
+  A2AEnvelope,
+  createAgent,
+  createDispatcherModel,
+  decideDispatcherRoute,
+  streamDispatcherReply,
+} from "./agent.js";
 
 dotenv.config();
 
@@ -33,6 +39,31 @@ const clients = new Map<string, ClientConnection>();
 // Global instances for MCP Client and LangGraph Agent
 let mcpClient: JiraMcpClient;
 let agent: any;
+let dispatcherModel: any;
+
+function buildEnvelope(input: {
+  traceId: string;
+  fromAgent: string;
+  toAgent: string;
+  type: A2AEnvelope["type"];
+  prompt: string;
+  route: A2AEnvelope["payload"]["route"];
+  reason: string;
+}): A2AEnvelope {
+  return {
+    messageId: crypto.randomUUID(),
+    traceId: input.traceId,
+    fromAgent: input.fromAgent,
+    toAgent: input.toAgent,
+    type: input.type,
+    payload: {
+      prompt: input.prompt,
+      route: input.route,
+      reason: input.reason,
+    },
+    timestamp: new Date().toISOString(),
+  };
+}
 
 /**
  * Sends a structured SSE message to a specific client.
@@ -101,7 +132,41 @@ app.post("/api/chat", async (req: Request, res: Response) => {
   console.log(`[Server] Starting agent run for client ${clientId} with prompt: "${prompt}"`);
 
   try {
-    // Stream LangGraph event loop asynchronously
+    sendSSEEvent(clientId, "agent_started", { message: "Agent execution started." });
+
+    const traceId = crypto.randomUUID();
+    const decision = await decideDispatcherRoute(dispatcherModel, prompt);
+
+    const handoffRequest = buildEnvelope({
+      traceId,
+      fromAgent: "agent_dispatcher",
+      toAgent: decision.route === "jira_analyst" ? "agent_jira_analyst" : "agent_dispatcher",
+      type: "handoff_request",
+      prompt,
+      route: decision.route,
+      reason: decision.reason,
+    });
+    sendSSEEvent(clientId, "a2a_handoff_started", handoffRequest);
+
+    const handoffResult = buildEnvelope({
+      traceId,
+      fromAgent: "agent_dispatcher",
+      toAgent: decision.route === "jira_analyst" ? "agent_jira_analyst" : "agent_dispatcher",
+      type: "handoff_result",
+      prompt,
+      route: decision.route,
+      reason: decision.reason,
+    });
+    sendSSEEvent(clientId, "a2a_handoff_completed", handoffResult);
+
+    if (decision.route === "dispatcher_direct") {
+      const summary = await streamDispatcherReply(dispatcherModel, prompt, (token) => {
+        sendSSEEvent(clientId, "llm_token", { token });
+      });
+      sendSSEEvent(clientId, "agent_finished", { summary });
+      return;
+    }
+
     const eventStream = agent.streamEvents(
       { messages: [new HumanMessage(prompt)] },
       { version: "v2", recursionLimit: 10 }
@@ -110,25 +175,15 @@ app.post("/api/chat", async (req: Request, res: Response) => {
     for await (const event of eventStream) {
       const eventType = event.event;
 
-      // 1. Agent started
-      if (eventType === "on_chain_start" && event.name === "LangGraph") {
-        sendSSEEvent(clientId, "agent_started", { message: "Agent execution started." });
-      }
-
-      // 2. Tool starts execution
-      else if (eventType === "on_tool_start") {
+      if (eventType === "on_tool_start") {
         sendSSEEvent(clientId, "tool_started", {
           tool: event.name,
           input: event.data.input
         });
-      }
-
-      // 3. Tool completes execution
-      else if (eventType === "on_tool_end") {
+      } else if (eventType === "on_tool_end") {
         let outputText = "";
         let rawOutput = event.data.output;
 
-        // Handle LangChain ToolMessage objects — extract content instead of stringifying
         if (rawOutput && typeof rawOutput === "object" && "content" in rawOutput) {
           rawOutput = rawOutput.content;
         }
@@ -145,28 +200,136 @@ app.post("/api/chat", async (req: Request, res: Response) => {
           output: rawOutput,
           summary: outputText
         });
-      }
-
-      // 4. Token streamed from OpenRouter model
-      else if (eventType === "on_chat_model_stream") {
+      } else if (eventType === "on_chat_model_stream") {
         const token = event.data.chunk?.content;
         if (token) {
           sendSSEEvent(clientId, "llm_token", { token });
         }
-      }
-
-      // 5. Agent completed execution
-      else if (eventType === "on_chain_end" && event.name === "LangGraph") {
+      } else if (eventType === "on_chain_end" && event.name === "LangGraph") {
         const finalMessages = event.data.output?.messages || [];
         const lastMessage = finalMessages[finalMessages.length - 1];
         const summary = lastMessage ? lastMessage.content : "";
-        
         sendSSEEvent(clientId, "agent_finished", { summary });
       }
     }
   } catch (error: any) {
     console.error(`[Server] Error processing agent run for client ${clientId}:`, error);
     sendSSEEvent(clientId, "error", { message: error.message || "An unexpected error occurred during execution." });
+  }
+});
+
+/**
+ * Realtime session bootstrap endpoint.
+ * Returns ephemeral auth payload for browser-side WebRTC/WebSocket use.
+ */
+app.post("/api/realtime/session", async (req: Request, res: Response) => {
+  const { clientId, voice } = req.body || {};
+  const apiKey = process.env.OPENAI_API_KEY;
+  const model = process.env.OPENAI_REALTIME_MODEL || "gpt-realtime";
+  const clientSecretsUrlRaw = process.env.OPENAI_REALTIME_CLIENT_SECRETS_URL || "https://api.openai.com/v1/realtime/client_secrets";
+
+  console.log("[Realtime] Incoming /api/realtime/session request", {
+    clientId,
+    model,
+    voice: voice || process.env.OPENAI_REALTIME_VOICE || "alloy",
+    hasApiKey: Boolean(apiKey),
+    clientSecretsUrlRaw,
+  });
+
+  if (!apiKey) {
+    if (clientId && clients.has(clientId)) {
+      sendSSEEvent(clientId, "realtime_session_error", {
+        message: "OPENAI_API_KEY is missing on server",
+      });
+    }
+    return res.status(500).json({ error: "OPENAI_API_KEY is missing on server" });
+  }
+
+  let clientSecretsUrl: string;
+  try {
+    clientSecretsUrl = new URL(clientSecretsUrlRaw).toString();
+    console.log("[Realtime] Resolved client secrets URL", { clientSecretsUrl });
+  } catch {
+    const message = `Invalid OPENAI_REALTIME_CLIENT_SECRETS_URL: ${clientSecretsUrlRaw}`;
+    console.error("[Realtime] URL validation failed", { clientSecretsUrlRaw });
+    if (clientId && clients.has(clientId)) {
+      sendSSEEvent(clientId, "realtime_session_error", { message });
+    }
+    return res.status(500).json({ error: message });
+  }
+
+  try {
+    console.log("[Realtime] Creating OpenAI realtime client secret...");
+    const realtimeResponse = await fetch(clientSecretsUrl, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        session: {
+          type: "realtime",
+          model,
+          audio: {
+            output: {
+              voice: voice || process.env.OPENAI_REALTIME_VOICE || "alloy",
+            },
+          },
+          instructions: "Ты — агент-диспетчер в демо OTUS. Отвечай кратко и структурно.",
+          turn_detection: {
+            type: "server_vad",
+            create_response: true,
+            interrupt_response: true,
+          },
+        },
+      }),
+    });
+
+    const payload = await realtimeResponse.json();
+    console.log("[Realtime] OpenAI client secret response", {
+      status: realtimeResponse.status,
+      ok: realtimeResponse.ok,
+      hasSessionId: Boolean(payload?.session_id || payload?.id),
+      hasClientSecret: Boolean(payload?.value || payload?.client_secret?.value),
+      errorMessage: payload?.error?.message || null,
+    });
+
+    if (!realtimeResponse.ok) {
+      if (clientId && clients.has(clientId)) {
+        sendSSEEvent(clientId, "realtime_session_error", {
+          message: payload?.error?.message || "Failed to create realtime session",
+        });
+      }
+      return res.status(realtimeResponse.status).json({
+        ...payload,
+        debug: {
+          clientSecretsUrl,
+          status: realtimeResponse.status,
+        },
+      });
+    }
+
+    if (clientId && clients.has(clientId)) {
+      sendSSEEvent(clientId, "realtime_session_started", {
+        sessionId: payload?.session_id || payload?.id,
+        model,
+      });
+    }
+
+    return res.json(payload);
+  } catch (error: any) {
+    console.error("[Realtime] Unexpected error while creating session", {
+      message: error?.message,
+      name: error?.name,
+      stack: error?.stack,
+      clientSecretsUrlRaw,
+    });
+    if (clientId && clients.has(clientId)) {
+      sendSSEEvent(clientId, "realtime_session_error", {
+        message: error.message || "Realtime bootstrap failed",
+      });
+    }
+    return res.status(500).json({ error: error.message || "Realtime bootstrap failed" });
   }
 });
 
@@ -179,6 +342,7 @@ async function startServer() {
 
     console.log("[Server] Compiling LangGraph Agent with MCP tools...");
     agent = await createAgent(mcpClient);
+    dispatcherModel = createDispatcherModel();
 
     app.listen(PORT, () => {
       let datetime = (new Date()).toLocaleString("ru-ru");

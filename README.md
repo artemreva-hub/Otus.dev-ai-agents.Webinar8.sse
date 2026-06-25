@@ -1,184 +1,259 @@
-# Демонстрация вебинара по AI-агентам в реальном времени: LangGraph JS + MCP + SSE
+# Демонстрация вебинара 9: Realtime API + A2A + MCP + SSE
 
-Этот проект — полноценная демонстрация, готовая к продакшену, для вебинара, посвящённого **коммуникации в реальном времени в AI-агентах**. Она показывает, как подключить AI-агента к внешним системам (Jira) с помощью **Протокола Контекста Модели (MCP)** и транслировать в браузер пошаговую хронологию выполнения агента и генерацию текста в реальном времени с помощью **Событий, отправляемых сервером (SSE)**.
+Этот проект — демо-приложение для вебинара OTUS по ИИ-агентам.
+
+Приложение показывает сразу два режима работы:
+- **A2A + SSE режим**: маршрутизация между агентами (Dispatcher → Jira Analyst) с таймлайном событий и tool-calling через MCP.
+- **OpenAI Realtime режим**: low-latency voice/text взаимодействие через Realtime API (WebRTC), с fallback в SSE-режим.
 
 ---
 
-## 1. Архитектура проекта
+## 1) Что демонстрирует приложение
 
-Приложение использует асинхронную архитектуру клиент-сервер для разделения инициации выполнения и событий в реальном времени.
+- Мультиагентный паттерн **Agent-to-Agent (A2A)**.
+- Подключение внешних инструментов Jira через **MCP (stdio)**.
+- Потоковую наблюдаемость через **SSE timeline**.
+- Bootstrap Realtime-сессии через backend (`ephemeral` ключ на клиент).
+- Практический fallback-сценарий для live-демо.
+
+---
+
+## 2) Архитектура (актуальная)
+
+### Компоненты
+- **Frontend** (`src/public/*`): UI, переключение режимов, отображение timeline.
+- **Backend** (`src/index.ts`): SSE endpoint, A2A orchestration, Realtime session bootstrap.
+- **Dispatcher Agent (Agent A)** (`src/agent.ts`): принимает prompt и решает маршрут.
+- **Jira Analyst Agent (Agent B)** (`src/agent.ts` + LangGraph): работает с Jira-инструментами через MCP.
+- **MCP Client** (`src/mcp-client.ts`): соединение с mock/real Jira MCP сервером.
+- **Mock Jira MCP Server** (`src/mock-jira-mcp-server.ts`): локальная демонстрация без внешней Jira.
+
+### Поток A2A + SSE
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Браузер (Frontend)
-    participant Server as Express JS (Backend)
-    participant Agent as LangGraph JS
-    participant MCP as Jira MCP Server (Stdio)
-    participant LLM as OpenRouter (API)
+    participant Browser
+    participant Backend
+    participant D as Agent A Dispatcher
+    participant J as Agent B Jira Analyst
+    participant MCP as Jira MCP
 
-    User->>Server: GET /api/events (Установка SSE-соединения)
-    Server-->>User: event: setup (data: clientId)
-    Note over User,Server: SSE-канал открыт и ожидает
-    
-    User->>Server: POST /api/chat {clientId, prompt}
-    Server-->>User: 202 Accepted {status: "processing"}
-    
-    Note over Server,Agent: Сервер инициирует выполнение агента асинхронно
-    
-    Server->>User: event: agent_started
-    
-    rect rgb(30, 41, 59)
-        Note over Agent,MCP: Цикл инструментов
-        Agent->>MCP: Список и вызов инструментов Jira
-        Server->>User: event: tool_started (JQL Search)
-        MCP-->>Agent: Возвращает список ошибок
-        Server->>User: event: tool_finished
+    Browser->>Backend: GET /api/events
+    Backend-->>Browser: event: setup(clientId)
+
+    Browser->>Backend: POST /api/chat {clientId, prompt}
+    Backend-->>Browser: 202 Accepted
+
+    Backend->>D: decide route
+    Backend-->>Browser: a2a_handoff_started
+    Backend-->>Browser: a2a_handoff_completed
+
+    alt route = jira_analyst
+      Backend->>J: streamEvents(...)
+      J->>MCP: tool calls
+      Backend-->>Browser: tool_started/tool_finished/llm_token
+    else route = dispatcher_direct
+      D-->>Backend: direct answer stream
+      Backend-->>Browser: llm_token
     end
-    
-    Agent->>LLM: Генерация резюме (stream: true)
-    
-    rect rgb(15, 23, 42)
-        Note over LLM,User: Поток токенов в реальном времени
-        LLM-->>Server: Часть токена
-        Server-->>User: event: llm_token {token}
-    end
-    
-    Server-->>User: event: agent_finished
+
+    Backend-->>Browser: agent_finished
 ```
 
-### Ключевые архитектурные концепции:
-1. **Разделение SSE**: Браузер устанавливает постоянное SSE-соединение через `GET /api/events`. Сервер выдаёт уникальный `clientId`. Запрос отправляется через `POST /api/chat` с указанием `clientId`. Express-сервер немедленно возвращает `202 Accepted` и выполняет LangGraph-агент в фоновом режиме, записывая все события выполнения в активный SSE-ответ клиенту.
-2. **Динамическое сопоставление инструментов**: Агент подключается к Jira MCP-серверу через транспорт Standard Input/Output (Stdio), считывает объявленные инструменты, переводит их схемы JSON-Schema в схемы валидации Zod и регистрирует их динамически в LangGraph.
-3. **Потоки событий LangGraph**: Мы используем API `streamEvents(..., { version: 'v2' })` для запроса LangGraph, сопоставляя события `on_chain_start`, `on_tool_start`, `on_tool_end`, `on_chat_model_stream` и `on_chain_end` напрямую с пользовательскими SSE-событиями.
+### Поток OpenAI Realtime
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Browser
+    participant Backend
+    participant OpenAI
+
+    Browser->>Backend: POST /api/realtime/session
+    Backend->>OpenAI: POST /v1/realtime/client_secrets
+    OpenAI-->>Backend: ephemeral client secret
+    Backend-->>Browser: session payload
+
+    Browser->>OpenAI: POST /v1/realtime/calls (SDP)
+    OpenAI-->>Browser: audio/text stream
+```
 
 ---
 
-## 2. Структура папок
+## 3) API endpoints
 
-```
+### `GET /api/events`
+Открывает SSE-канал, выдаёт событие `setup` с `clientId`.
+
+### `POST /api/chat`
+Запускает A2A/SSE-обработку:
+- принимает `{ clientId, prompt }`;
+- сразу отвечает `202 Accepted`;
+- результат и прогресс идут через SSE-события.
+
+### `POST /api/realtime/session`
+Создаёт ephemeral client secret на backend и возвращает payload для WebRTC-подключения клиента.
+
+---
+
+## 4) SSE-события в интерфейсе
+
+### Базовые
+- `setup`
+- `agent_started`
+- `llm_token`
+- `agent_finished`
+- `error`
+
+### Инструменты (Jira/MCP)
+- `tool_started`
+- `tool_finished`
+
+### A2A
+- `a2a_handoff_started`
+- `a2a_handoff_completed`
+
+### Realtime
+- `realtime_session_started`
+- `realtime_session_error`
+
+---
+
+## 5) Структура проекта
+
+```text
 .
-├── package.json               # Зависимости и скрипты запуска
-├── tsconfig.json              # Настройки компиляции TypeScript
-├── .env                       # Активные переменные окружения
-├── .env.example               # Шаблон конфигурации
-├── README.md                  # Подробная документация (этот файл)
+├── .env.example
+├── package.json
+├── start-all.ts
+├── webinar-09-realtime-a2a-slides.md
 └── src/
-    ├── index.ts               # REST-сервер и сервер SSE на Express.js
-    ├── agent.ts               # Определения агента LangGraph и динамические инструменты
-    ├── mcp-client.ts          # Общий клиент MCP (Protocol Context Model) через stdio
-    ├── mock-jira-mcp-server.ts# Фиктивный Jira MCP-сервер для готовой демонстрации
-    └── public/                # Статические файлы фронтенда
-        ├── index.html         # Макет дашборда в стиле стекловидности
-        ├── style.css          # Превосходный CSS в тёмной теме с неоном
-        └── app.js             # Клиент EventSource и обновления UI
+    ├── agent.ts
+    ├── index.ts
+    ├── mcp-client.ts
+    ├── mock-jira-mcp-server.ts
+    ├── proxy.ts
+    └── public/
+        ├── app.js
+        ├── index.html
+        └── style.css
 ```
 
 ---
 
-## 3. Конфигурация и переменные окружения
+## 6) Конфигурация окружения
 
-Создайте файл `.env` в корневой директории (автоматически создаётся при первом запуске):
+Скопируйте `.env.example` в `.env` и заполните значения.
 
-```ini
-# Конфигурация Express-сервера
+### Основные переменные
+
+```bash
+# Backend
 PORT=3000
 
-# Конфигурация OpenRouter (провайдер LLM API, совместимый с OpenAI)
-OPENROUTER_API_KEY=ваш_ключ_api_openrouter_здесь
-OPENROUTER_MODEL=google/gemini-2.5-flash
+# LLM для A2A/SSE режима
+OPENROUTER_API_KEY=...
+OPENROUTER_MODEL=google/gemini-3-flash
 
-# Конфигурация режима Model Context Protocol (MCP)
-# Если установлено true, клиент запустит локальный фиктивный Jira MCP-сервер.
-# Если false — запустит официальный Atlassian Jira MCP-сервер.
+# OpenAI Realtime (для режима voice/text)
+OPENAI_API_KEY=...
+OPENAI_REALTIME_MODEL=gpt-realtime
+OPENAI_REALTIME_VOICE=alloy
+
+# MCP режим Jira
 USE_MOCK_JIRA=true
-
-# Конфигурация сервера Atlassian Jira (требуется только если USE_MOCK_JIRA=false)
-JIRA_URL=https://ваш-домен.atlassian.net
-JIRA_EMAIL=ваш-email-jira@example.com
-JIRA_API_TOKEN=ваш_токен_api_atlassian_здесь
+# Если USE_MOCK_JIRA=false:
+# JIRA_URL=https://your-domain.atlassian.net
+# JIRA_EMAIL=you@example.com
+# JIRA_API_TOKEN=...
 ```
 
 ---
 
-## 4. Инструкции по настройке и запуску
+## 7) Запуск
 
-### Предварительные требования
-* [Node.js](https://nodejs.org/) (рекомендуется v18 или выше)
-* Ключ API OpenRouter (зарегистрируйтесь бесплатно на [OpenRouter](https://openrouter.ai/))
+### Установка
 
-### Шаг 1: Установка зависимостей
-Выполните установку пакетов:
 ```bash
 npm install
 ```
 
-### Шаг 2: Установка ключа API OpenRouter
-Откройте файл [.env](file:///.env) и добавьте ваш ключ API OpenRouter:
-```ini
-OPENROUTER_API_KEY=ваш_фактический_ключ_здесь
-```
+### Вариант A: backend без proxy
 
-### Шаг 3: Запуск приложения
-Запустите сервер разработки (автоматически перезагружается с помощью `tsx`):
 ```bash
 npm run dev
 ```
 
-### Шаг 4: Запуск демонстрации в браузере
-Откройте браузер и перейдите по адресу:
+Откройте: `http://localhost:3000`
+
+### Вариант B: backend + HTTPS proxy (для WebRTC-демо)
+
+```bash
+# Важно: proxy по умолчанию ждёт backend на порту 3001.
+
+npm run start:all
 ```
-http://localhost:3000
-```
-Нажмите **"Run Agent Run"**, чтобы увидеть полный поток выполнения агента в реальном времени: вызов фиктивного Jira-сервера, разбор ответ�� и запись резюме токен за токеном.
+
+Откройте: `https://localhost:3443` (примите self-signed сертификат).
 
 ---
 
-## 5. Подключение к реальному Jira MCP-серверу
+## 8) Как пользоваться UI
 
-Чтобы подключить агента к реальной рабочей области Atlassian Jira вместо фиктивного сервера:
-
-1. **Получите API-токен Atlassian**:
-   * Войдите в свою учётную запись Atlassian.
-   * Перейдите в **Security > Create API Token**.
-   * Скопируйте сгенерированный токен.
-2. **Обновите ваш `.env`**:
-   * Установите `USE_MOCK_JIRA=false`.
-   * Укажите URL вашего Jira Cloud (например, `https://mycompany.atlassian.net`).
-   * Введите зарегистрированный адрес электронной почты Jira.
-   * Вставьте API-токен Atlassian.
-3. **Перезапустите сервер**:
-   ```bash
-   npm run dev
-   ```
-Клиент автоматически загрузит `mcp-jira-cloud-server` через `npx` и запустит его как фоновый подпроцесс через Stdio-транспорт, подключив агента к вашей реальной очереди задач. Вы можете настроить команду и аргументы через `JIRA_MCP_COMMAND` и `JIRA_MCP_ARGS` в вашем окружении.
+1. Дождитесь подключения SSE (получение `Session ID`).
+2. Выберите режим:
+   - `A2A + SSE (Jira tools)`
+   - `OpenAI Realtime (voice/text)`
+3. Введите prompt и нажмите `Run Agent Run`.
+4. Следите за:
+   - timeline справа (handoff/tool/realtime события),
+   - потоковым ответом в блоке output.
+5. Для Realtime можно завершить сессию кнопкой `Stop Realtime Session`.
 
 ---
 
-## 6. Как события LangGraph преобразуются в Server-Sent Events
+## 9) Демо-сценарии для вебинара
 
-В таблице ниже объясняется, как события, генерируемые в [agent.ts](file:///src/agent.ts), перехватываются в [index.ts](file:///src/index.ts) и преобразуются в SSE-пакеты:
+### Happy path (A2A + Jira)
+- Prompt: «Найди открытые баги фронтенда в Jira и сделай приоритизацию».
+- Ожидаемые события: `a2a_handoff_*`, `tool_*`, `llm_token`, `agent_finished`.
 
-| Событие LangGraph `streamEvents` (`v2`) | Пользовательское SSE-событие | Свойства payload | Реакция фронтенда в [app.js](file:///src/public/app.js) |
-| :--- | :--- | :--- | :--- |
-| `on_chain_start` (где name соответствует `"LangGraph"`) | `agent_started` | `{ message: string }` | Добавляет "⚡ Agent started" в хронологию событий, очищает консоль ответов. |
-| `on_tool_start` | `tool_started` | `{ tool: string, input: object }` | Добавляет "🛠️ Calling tool..." в хронологию, перечисляет параметры инструмента (например, JQL). |
-| `on_tool_end` | `tool_finished` | `{ tool: string, output: string, summary: string }` | Добавляет "✅ Tool returned..." в хронологию, показывает количество найденных ошибок. |
-| `on_chat_model_stream` | `llm_token` | `{ token: string }` | Добавляет токен к накопленному текстовому буферу, анализирует простой Markdown и автоматически прокручивает. |
-| `on_chain_end` (где name соответствует `"LangGraph"`) | `agent_finished` | `{ summary: string }` | Добавляет "🏁 Agent finished" в хронологию. Включает кнопки для следующего запроса. |
-| (Любая пойманная ошибка выполнения узла) | `error` | `{ message: string }` | Отображает красный предупредительный текст, перечисляет детали сбоя в хронологии, сбрасывает состояние UI. |
+### Happy path (Realtime)
+- Переключите режим на Realtime.
+- Дайте текстовый или голосовой prompt.
+- Проверьте создание session, WebRTC connect и поток ответа.
+
+### Failure/fallback
+- Отсутствует `OPENAI_API_KEY` → `realtime_session_error`.
+- Нет доступа к микрофону → text-only режим.
+- Переключение обратно на `A2A + SSE` для стабильного продолжения.
 
 ---
 
-## 7. Справочник реализаций кода
+## 10) Важные замечания
 
-Прямые кликабельные ссылки для просмотра файлов кодовой базы:
-* **Конфигурация пакета**: [package.json](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/package.json)
-* **Конфигурация TypeScript**: [tsconfig.json](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/tsconfig.json)
-* **Входная точка Express**: [src/index.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/index.ts)
-* **Рабочий процесс агента LangGraph**: [src/agent.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/agent.ts)
-* **MCP-клиент**: [src/mcp-client.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/mcp-client.ts)
-* **Подпроцесс фиктивного MCP-сервера**: [src/mock-jira-mcp-server.ts](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/mock-jira-mcp-server.ts)
-* **HTML-интерфейс**: [src/public/index.html](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/public/index.html)
-* **CSS-стили**: [src/public/style.css](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/public/style.css)
-* **Клиентский скрипт**: [src/public/app.js](file:///Users/artemreva/MyLocalDocuments/webinars/otus/DEV-AI-Agents/08-/demo/src/public/app.js)
+- Realtime режим требует рабочий `OPENAI_API_KEY` и стабильный интернет.
+- Для live-демо рекомендуется заранее проверить:
+  - доступ к микрофону в браузере,
+  - успешный вызов `/api/realtime/session`,
+  - fallback сценарий через `A2A + SSE`.
+- `USE_MOCK_JIRA=true` — лучший режим для предсказуемой демонстрации на вебинаре.
+
+---
+
+## 11) Полезные скрипты
+
+- `npm run dev` — backend в watch режиме.
+- `npm run start` — backend без watch.
+- `npm run build` — TypeScript build (`tsc`).
+- `npm run mock-mcp` — отдельно запустить mock MCP сервер.
+- `npm run proxy` — запустить только HTTPS proxy.
+- `npm run start:all` — backend + proxy.
+
+---
+
+## 12) Слайды вебинара
+
+Готовый markdown-дек для занятия 9:
+- `webinar-09-realtime-a2a-slides.md`

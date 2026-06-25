@@ -64,6 +64,115 @@ export const AgentState = Annotation.Root({
   }),
 });
 
+export type A2ARoute = "jira_analyst" | "dispatcher_direct";
+
+export interface A2AEnvelope {
+  messageId: string;
+  traceId: string;
+  fromAgent: string;
+  toAgent: string;
+  type: "handoff_request" | "handoff_result";
+  payload: {
+    prompt: string;
+    route: A2ARoute;
+    reason: string;
+  };
+  timestamp: string;
+}
+
+export interface DispatcherDecision {
+  route: A2ARoute;
+  reason: string;
+}
+
+function createBaseModel(options?: { streaming?: boolean }) {
+  return new ChatOpenAI({
+    modelName: process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash",
+    apiKey: process.env.OPENROUTER_API_KEY,
+    configuration: {
+      baseURL: "https://openrouter.ai/api/v1",
+      defaultHeaders: {
+        "HTTP-Referer": "https://github.com/otus-demo/realtime-agent-mcp",
+        "X-Title": "Realtime AI Agent Webinar Demo",
+      }
+    },
+    temperature: 0.2,
+    streaming: options?.streaming ?? true,
+  });
+}
+
+export function createDispatcherModel() {
+  return createBaseModel({ streaming: false });
+}
+
+export async function decideDispatcherRoute(
+  dispatcherModel: ChatOpenAI,
+  prompt: string
+): Promise<DispatcherDecision> {
+  const sysPrompt = [
+    "You are Agent A (Dispatcher).",
+    "Route user prompts either to jira_analyst or dispatcher_direct.",
+    "Return ONLY strict JSON with keys route and reason.",
+    "Choose jira_analyst when prompt asks about Jira issues, bugs, tickets, boards, tasks, incidents, query/search/filter/list/summarize Jira data.",
+    "Choose dispatcher_direct for general Q&A not requiring Jira tools.",
+    "Example: {\"route\":\"jira_analyst\",\"reason\":\"Needs Jira tool data\"}",
+  ].join(" ");
+
+  const response = await dispatcherModel.invoke([
+    new SystemMessage(sysPrompt),
+    new HumanMessage(prompt),
+  ]);
+
+  const content = typeof response.content === "string"
+    ? response.content
+    : JSON.stringify(response.content);
+
+  try {
+    const parsed = JSON.parse(content) as Partial<DispatcherDecision>;
+    if (parsed.route === "jira_analyst" || parsed.route === "dispatcher_direct") {
+      return {
+        route: parsed.route,
+        reason: parsed.reason || "Routed by dispatcher model",
+      };
+    }
+  } catch {
+    // Fallback below
+  }
+
+  const lower = prompt.toLowerCase();
+  const jiraHint = ["jira", "bug", "ticket", "issue", "task", "jql", "incident"].some((keyword) => lower.includes(keyword));
+  return jiraHint
+    ? { route: "jira_analyst", reason: "Keyword fallback matched Jira-related intent" }
+    : { route: "dispatcher_direct", reason: "Keyword fallback matched general prompt" };
+}
+
+export async function streamDispatcherReply(
+  dispatcherModel: ChatOpenAI,
+  prompt: string,
+  onToken: (token: string) => void
+): Promise<string> {
+  const stream = await dispatcherModel.stream([
+    new SystemMessage("You are Agent A (Dispatcher). Answer clearly and concisely in Russian."),
+    new HumanMessage(prompt),
+  ]);
+
+  let fullText = "";
+  for await (const chunk of stream) {
+    const raw = chunk.content;
+    const token = typeof raw === "string"
+      ? raw
+      : Array.isArray(raw)
+        ? raw.map((part: any) => part?.text || "").join("")
+        : "";
+
+    if (!token) continue;
+    fullText += token;
+    onToken(token);
+  }
+
+  return fullText;
+}
+
 /**
  * Creates and compiles the LangGraph workflow with MCP tools.
  */
@@ -126,19 +235,7 @@ export async function createAgent(mcpClient: JiraMcpClient) {
   });
 
   // 3. Initialize the OpenAI-compatible Chat Model targeting OpenRouter
-  const model = new ChatOpenAI({
-    modelName: process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash",
-    apiKey: process.env.OPENROUTER_API_KEY,
-    configuration: {
-      baseURL: "https://openrouter.ai/api/v1",
-      defaultHeaders: {
-        "HTTP-Referer": "https://github.com/otus-demo/realtime-agent-mcp",
-        "X-Title": "Realtime AI Agent Webinar Demo",
-      }
-    },
-    temperature: 0.2,
-    streaming: true,
-  });
+  const model = createBaseModel({ streaming: true });
 
   // Bind the tools to the model so the agent knows they are available
   const modelWithTools = model.bindTools(langchainTools);
