@@ -25,7 +25,7 @@ export class JiraMcpClient {
   async connect(): Promise<void> {
     const useMock = process.env.USE_MOCK_JIRA === "true" || !process.env.JIRA_URL;
     
-    let command = "npx";
+    let command = "node";
     let args: string[] = [];
     
     // Build environments explicitly
@@ -36,15 +36,23 @@ export class JiraMcpClient {
 
     if (useMock) {
       console.log("[MCP Client] Connecting to MOCK Jira MCP Server subprocess...");
-      command = "npx";
-      args = ["tsx", "src/mock-jira-mcp-server.ts"];
+      command = "node";
+      args = ["--import", "tsx", "src/mock-jira-mcp-server.ts"];
     } else {
       console.log("[MCP Client] Connecting to REAL Atlassian Jira MCP Server...");
-      command = "npx";
-      args = ["-y", "@modelcontextprotocol/server-jira"];
+      command = process.env.JIRA_MCP_COMMAND || "node";
+      args = process.env.JIRA_MCP_ARGS
+        ? JSON.parse(process.env.JIRA_MCP_ARGS)
+        : ["node_modules/mcp-jira-cloud-server/dist/index.js"];
       env.JIRA_URL = process.env.JIRA_URL || "";
       env.JIRA_EMAIL = process.env.JIRA_EMAIL || "";
+      env.JIRA_USER_EMAIL = process.env.JIRA_USER_EMAIL || process.env.JIRA_EMAIL || "";
       env.JIRA_API_TOKEN = process.env.JIRA_API_TOKEN || "";
+      // Map keys expected by mcp-jira-cloud-server
+      const jiraUrl = (process.env.ATLASSIAN_SITE_NAME || process.env.JIRA_URL || "").trim();
+      env.ATLASSIAN_SITE_NAME = jiraUrl.replace(/^https?:\/\//, "");
+      env.ATLASSIAN_USER_EMAIL = process.env.ATLASSIAN_USER_EMAIL || process.env.JIRA_EMAIL || "";
+      env.ATLASSIAN_API_TOKEN = process.env.ATLASSIAN_API_TOKEN || process.env.JIRA_API_TOKEN || "";
     }
 
     this.transport = new StdioClientTransport({

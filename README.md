@@ -151,7 +151,7 @@ To connect the agent to a live Atlassian Jira workspace instead of the mock serv
    ```bash
    npm run dev
    ```
-The client will automatically download `@modelcontextprotocol/server-jira` via `npx` and start it as a background subprocess using Stdio transport, connecting the agent to your live ticket backlog.
+The client will automatically download `mcp-jira-cloud-server` via `npx` and start it as a background subprocess using Stdio transport, connecting the agent to your live ticket backlog. You can customize the command and arguments via `JIRA_MCP_COMMAND` and `JIRA_MCP_ARGS` in your environment.
 
 ---
 

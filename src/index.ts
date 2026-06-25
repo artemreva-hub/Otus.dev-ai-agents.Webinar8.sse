@@ -104,7 +104,7 @@ app.post("/api/chat", async (req: Request, res: Response) => {
     // Stream LangGraph event loop asynchronously
     const eventStream = agent.streamEvents(
       { messages: [new HumanMessage(prompt)] },
-      { version: "v2" }
+      { version: "v2", recursionLimit: 10 }
     );
 
     for await (const event of eventStream) {
@@ -126,17 +126,23 @@ app.post("/api/chat", async (req: Request, res: Response) => {
       // 3. Tool completes execution
       else if (eventType === "on_tool_end") {
         let outputText = "";
+        let rawOutput = event.data.output;
+
+        // Handle LangChain ToolMessage objects — extract content instead of stringifying
+        if (rawOutput && typeof rawOutput === "object" && "content" in rawOutput) {
+          rawOutput = rawOutput.content;
+        }
+
         try {
-          // Attempt to parse tool outputs nicely
-          const parsed = JSON.parse(event.data.output);
+          const parsed = JSON.parse(rawOutput);
           outputText = parsed.total !== undefined ? `${parsed.total} issue(s) found` : "Completed successfully";
         } catch {
-          outputText = String(event.data.output).substring(0, 100) + "...";
+          outputText = String(rawOutput).substring(0, 100) + "...";
         }
 
         sendSSEEvent(clientId, "tool_finished", {
           tool: event.name,
-          output: event.data.output,
+          output: rawOutput,
           summary: outputText
         });
       }
@@ -175,7 +181,8 @@ async function startServer() {
     agent = await createAgent(mcpClient);
 
     app.listen(PORT, () => {
-      console.log(`[Server] Web application running at http://localhost:${PORT}`);
+      let datetime = (new Date()).toLocaleString("ru-ru");
+      console.log(`${datetime} [Server] Web application running at http://localhost:${PORT}`);
     });
   } catch (error) {
     console.error("[Server] Startup failed:", error);

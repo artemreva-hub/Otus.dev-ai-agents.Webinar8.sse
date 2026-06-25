@@ -1,5 +1,5 @@
 import { Annotation, StateGraph, END } from "@langchain/langgraph";
-import { BaseMessage, HumanMessage, AIMessage, ToolMessage } from "@langchain/core/messages";
+import { BaseMessage, HumanMessage, AIMessage, SystemMessage } from "@langchain/core/messages";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { ChatOpenAI } from "@langchain/openai";
 import { DynamicStructuredTool } from "@langchain/core/tools";
@@ -58,6 +58,10 @@ export const AgentState = Annotation.Root({
     reducer: (x, y) => x.concat(y),
     default: () => [],
   }),
+  consecutiveToolErrors: Annotation<number>({
+    reducer: (_, y) => y,
+    default: () => 0,
+  }),
 });
 
 /**
@@ -66,38 +70,65 @@ export const AgentState = Annotation.Root({
 export async function createAgent(mcpClient: JiraMcpClient) {
   // 1. Fetch the advertised tools from the MCP server
   const mcpTools = await mcpClient.listTools();
-  console.log(`[Agent] Dynamically registering ${mcpTools.length} tools from MCP Server...`);
+  const datetime = (new Date()).toLocaleString("ru-ru");
+  console.log(`${datetime} [Agent] Dynamically registering ${mcpTools.length} tools from MCP Server...`);
+
+  // Helper: check if text content signals an auth or fatal error
+  function isAuthError(text: string): boolean {
+    const lower = text.toLowerCase();
+    return lower.includes("401") || lower.includes("unauthorized") || lower.includes("authenticated");
+  }
+
+  function isToolError(text: string): boolean {
+    try {
+      const json = JSON.parse(text);
+      if (json.success === false && json.error) return true;
+    } catch {
+      // not JSON
+    }
+    const lower = text.toLowerCase();
+    return lower.includes("error") && !lower.includes("successfully");
+  }
 
   // 2. Map MCP tools to LangChain dynamic structured tools
   const langchainTools = mcpTools.map((mcpTool) => {
     const zodSchema = jsonSchemaToZod(mcpTool.inputSchema);
-    console.log(`[Agent] Registered MCP Tool: ${mcpTool.name}`);
+    const datetime = (new Date()).toLocaleString("ru-ru");
+    console.log(`${datetime} [Agent] Registered MCP Tool: ${mcpTool.name}`);
 
     return new DynamicStructuredTool({
       name: mcpTool.name,
       description: mcpTool.description || `MCP Tool: ${mcpTool.name}`,
       schema: zodSchema,
       func: async (args) => {
-        // Intercept arguments and delegate to the MCP Server client
         const mcpResult = await mcpClient.callTool(mcpTool.name, args);
-        
+
         // Extract and join text blocks from MCP content format
+        let textResponse = "";
         if (mcpResult && Array.isArray(mcpResult.content)) {
-          const textResponse = mcpResult.content
+          textResponse = mcpResult.content
             .filter((chunk: any) => chunk.type === "text")
             .map((chunk: any) => chunk.text)
             .join("\n");
-          return textResponse;
+        } else {
+          textResponse = JSON.stringify(mcpResult);
         }
-        return JSON.stringify(mcpResult);
+
+        if (mcpResult?.isError || isToolError(textResponse)) {
+          const prefix = `[CRITICAL_TOOL_ERROR] The tool "${mcpTool.name}" encountered a fatal error and cannot complete this request. `;
+          const suffix = "STOP attempting different tools. Report this error to the user.";
+          return prefix + textResponse + "\n" + suffix;
+        }
+
+        return textResponse;
       }
     });
   });
 
   // 3. Initialize the OpenAI-compatible Chat Model targeting OpenRouter
   const model = new ChatOpenAI({
-    modelName: process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash", // Good, fast model default for OpenRouter
-    openAIApiKey: process.env.OPENROUTER_API_KEY,
+    modelName: process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash",
+    apiKey: process.env.OPENROUTER_API_KEY,
     configuration: {
       baseURL: "https://openrouter.ai/api/v1",
       defaultHeaders: {
@@ -116,19 +147,50 @@ export async function createAgent(mcpClient: JiraMcpClient) {
   
   // Model node: calls LLM and appends response message to state
   const callModel = async (state: typeof AgentState.State) => {
-    const { messages } = state;
+    const { messages, consecutiveToolErrors } = state;
+
+    // If too many consecutive tool errors, abort with a final error message
+    if (consecutiveToolErrors >= 2) {
+      const errorMsg = new AIMessage({
+        content: "I apologize, but I've encountered repeated errors while trying to connect to Jira. Most likely the API token is invalid or expired, or there's no permission to access Jira data. Please check your Jira credentials and try again.",
+      });
+      return { messages: [errorMsg], consecutiveToolErrors: 0 };
+    }
+
     const response = await modelWithTools.invoke(messages);
-    return { messages: [response] };
+    return { messages: [response], consecutiveToolErrors };
   };
 
-  // Prebuilt ToolNode executes the corresponding tool
-  const toolNode = new ToolNode(langchainTools);
+  // Prebuilt ToolNode executes the corresponding tool, but we need to count errors
+  const rawToolNode = new ToolNode(langchainTools);
+  const trackedToolNode = async (state: typeof AgentState.State) => {
+    // Run the tool node
+    const result = await rawToolNode.invoke(state);
+    const toolMsgs = result.messages || [];
+
+    // Count errors in tool messages
+    let errorCount = 0;
+    for (const msg of toolMsgs) {
+      if (msg.content && typeof msg.content === "string" && msg.content.includes("[CRITICAL_TOOL_ERROR]")) {
+        errorCount++;
+      }
+    }
+
+    const newConsecutive = errorCount > 0 ? (state.consecutiveToolErrors || 0) + errorCount : 0;
+
+    return { messages: result.messages, consecutiveToolErrors: newConsecutive };
+  };
 
   // Conditional routing edge
   const shouldContinue = (state: typeof AgentState.State) => {
-    const { messages } = state;
+    const { messages, consecutiveToolErrors } = state;
     const lastMessage = messages[messages.length - 1];
     
+    // Abort loop on repeated tool failures
+    if (consecutiveToolErrors >= 2) {
+      return END;
+    }
+
     // If the model output has tool calls, route to the 'tools' node
     if (lastMessage && (lastMessage as any).tool_calls?.length > 0) {
       return "tools";
@@ -140,7 +202,7 @@ export async function createAgent(mcpClient: JiraMcpClient) {
   // 5. Build and compile the workflow
   const workflow = new StateGraph(AgentState)
     .addNode("agent", callModel)
-    .addNode("tools", toolNode)
+    .addNode("tools", trackedToolNode)
     .addEdge("__start__", "agent")
     .addConditionalEdges("agent", shouldContinue)
     .addEdge("tools", "agent");
