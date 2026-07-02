@@ -393,6 +393,12 @@ async function startRealtimeSession(prompt) {
   }
 
   addTimelineItem("realtime", "🧩 Creating RTCPeerConnection");
+  
+  // Check if browser supports RTCPeerConnection
+  if (!window.RTCPeerConnection) {
+    throw new Error("RTCPeerConnection is not supported in this browser. Please use a modern browser like Chrome, Firefox, Safari, or Edge.");
+  }
+  
   rtcPeer = new RTCPeerConnection();
   rtcDataChannel = rtcPeer.createDataChannel("oai-events");
 
@@ -412,7 +418,7 @@ async function startRealtimeSession(prompt) {
     rtcDataChannel.send(JSON.stringify({
       type: "session.update",
       session: {
-        instructions: prompt || "Ты голосовой ассистент. Отвечай кратко и по делу на русском.",
+        instructions: prompt || "You are a voice assistant. Answer briefly and to the point in English.",
         turn_detection: {
           type: "server_vad",
           create_response: true,
@@ -572,7 +578,7 @@ chatForm.addEventListener("submit", handleSubmit);
 runModeSelect.addEventListener("change", () => {
   runMode = runModeSelect.value;
   if (runMode === "realtime") {
-    promptInput.placeholder = "e.g. Проанализируй баги Jira и озвучь приоритеты голосом";
+    promptInput.placeholder = "e.g. Analyze Jira bugs and voice the priorities";
   } else {
     promptInput.placeholder = "e.g. Find open frontend bugs in Jira and summarize them...";
   }

@@ -270,16 +270,17 @@ app.post("/api/realtime/session", async (req: Request, res: Response) => {
         session: {
           type: "realtime",
           model,
+          instructions: "You are an agent-dispatcher in the OTUS demo. Answer briefly and structurally.",
           audio: {
+            input: {
+              turn_detection: {
+                type: "server_vad",
+                create_response: true,
+              },
+            },
             output: {
               voice: voice || process.env.OPENAI_REALTIME_VOICE || "alloy",
             },
-          },
-          instructions: "Ты — агент-диспетчер в демо OTUS. Отвечай кратко и структурно.",
-          turn_detection: {
-            type: "server_vad",
-            create_response: true,
-            interrupt_response: true,
           },
         },
       }),
